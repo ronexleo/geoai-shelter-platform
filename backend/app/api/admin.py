@@ -792,34 +792,17 @@ async def reset_all_simulations_and_demo_baselines(
     request: Request,
     actor=Depends(require_role("field_operator")),
 ):
-    """Remove all simulated hazards/roads and restore baseline occupancies on core demonstration shelters."""
-    ev_del = await db.execute("DELETE FROM disaster_events WHERE is_simulated = TRUE")
-    rd_del = await db.execute("DELETE FROM road_conditions WHERE is_simulated = TRUE")
-
-    baselines = [
-        ("[DEMO] Unit-6 Multipurpose Cyclone & Flood Shelter", "open", 210, 600, "staffed_clinic", "adequate", "adequate"),
-        ("[DEMO] Saheed Nagar Community Relief Centre", "limited", 305, 350, "first_aid", "limited", "adequate"),
-        ("[DEMO] Old Town Low-Lying School Shelter (Closed - Structural)", "closed", 0, 250, "none", "none", "none"),
-        ("[DEMO] Khandagiri High-Ground Relief Complex", "open", 180, 800, "staffed_clinic", "adequate", "adequate"),
-        ("[DEMO] Rasulgarh Transit Relief Camp (At Capacity)", "full", 300, 300, "first_aid", "limited", "adequate"),
-        ("[DEMO] Puri Coastal Cyclone Shelter #4", "open", 290, 500, "first_aid", "adequate", "adequate"),
-        ("[DEMO] Cuttack Riverfront Flood Shelter", "open", 120, 450, "first_aid", "adequate", "adequate"),
-    ]
-    for name, op, occ, cap, med, food, water in baselines:
-        await db.execute(
+    """Remove all simulated hazards, roads, demo scenario shelters, and demo reservations cleanly."""
+    async with db.transaction() as conn:
+        ev_del = await conn.execute("DELETE FROM disaster_events WHERE is_simulated = TRUE")
+        rd_del = await conn.execute("DELETE FROM road_conditions WHERE is_simulated = TRUE")
+        res_del = await conn.execute("DELETE FROM shelter_reservations WHERE booking_code LIKE 'DEM-%'")
+        sh_del = await conn.execute(
             """
-            UPDATE shelters
-            SET operational_status = $2,
-                current_occupancy = $3,
-                total_capacity = $4,
-                medical_facilities = $5,
-                food_availability = $6,
-                water_availability = $7,
-                occupancy_updated_at = now(),
-                facilities_updated_at = now()
-            WHERE name = $1 AND is_demo = TRUE
-            """,
-            name, op, occ, cap, med, food, water,
+            DELETE FROM shelters
+            WHERE source_reference LIKE 'demo-scn-%'
+               OR source_reference LIKE 'demo-osm:%'
+            """
         )
 
     await record_audit(
@@ -828,16 +811,23 @@ async def reset_all_simulations_and_demo_baselines(
         entity_type="system",
         entity_id=None,
         before_state=None,
-        after_state={"deleted_events": ev_del, "deleted_roads": rd_del, "demo_baselines_restored": True},
+        after_state={
+            "deleted_events": ev_del,
+            "deleted_roads": rd_del,
+            "deleted_reservations": res_del,
+            "deleted_demo_shelters": sh_del,
+        },
         ip_address=client_ip(request),
     )
     geo_cache.invalidate_prefix()
-    await hub.broadcast("feeds_refreshed", {"reset_simulations": True})
+    await hub.broadcast("feeds_refreshed", {"reset_simulations": True, "cleared_demo_scenario": True})
     return {
         "status": "reset_complete",
         "deleted_events": ev_del,
         "deleted_roads": rd_del,
-        "summary": "All simulated hazards & road closures removed and core demonstration shelter baselines restored.",
+        "deleted_reservations": res_del,
+        "deleted_demo_shelters": sh_del,
+        "summary": "All simulated hazards, road closures, demo shelters, and demo pre-registrations cleared.",
     }
 
 
@@ -988,6 +978,7 @@ async def load_demo_disaster_scenario(
             """
             DELETE FROM shelters
             WHERE source_reference LIKE 'demo-scn-%'
+               OR source_reference LIKE 'demo-osm:%'
                OR (is_demo = TRUE AND latitude BETWEEN 20.15 AND 20.40 AND longitude BETWEEN 85.68 AND 85.95)
             """
         )
@@ -1114,14 +1105,21 @@ async def clear_demo_disaster_scenario(
     request: Request,
     actor=Depends(require_role("field_operator")),
 ):
-    """Clear simulated demo scenario records cleanly."""
-    await db.execute("DELETE FROM disaster_events WHERE is_simulated = TRUE")
-    await db.execute("DELETE FROM road_conditions WHERE is_simulated = TRUE")
-    await db.execute("DELETE FROM shelters WHERE source_reference LIKE 'demo-scn-%'")
-    await db.execute("DELETE FROM shelter_reservations WHERE booking_code LIKE 'DEM-%'")
+    """Clear simulated demo scenario records cleanly in a single atomic transaction."""
+    async with db.transaction() as conn:
+        await conn.execute("DELETE FROM disaster_events WHERE is_simulated = TRUE")
+        await conn.execute("DELETE FROM road_conditions WHERE is_simulated = TRUE")
+        await conn.execute("DELETE FROM shelter_reservations WHERE booking_code LIKE 'DEM-%'")
+        await conn.execute(
+            """
+            DELETE FROM shelters
+            WHERE source_reference LIKE 'demo-scn-%'
+               OR source_reference LIKE 'demo-osm:%'
+            """
+        )
     geo_cache.invalidate_prefix()
     await hub.broadcast("feeds_refreshed", {"cleared_demo_scenario": True})
-    return {"status": "cleared", "summary": "Demo scenario records cleared and map restored."}
+    return {"status": "cleared", "summary": "Demo scenario shelters, hazards, road closures, and pre-registrations cleared."}
 
 
 # --- T1.2: Admin SOS Active Alerts & Acknowledge -----------------------------------------

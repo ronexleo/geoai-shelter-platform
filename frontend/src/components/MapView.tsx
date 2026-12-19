@@ -89,6 +89,7 @@ export function MapView({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const [mapReady, setMapReady] = useState(false);
+  const [zoomBucket, setZoomBucket] = useState(12);
   const shelterMarkersRef = useRef<maplibregl.Marker[]>([]);
   const hospitalMarkersRef = useRef<maplibregl.Marker[]>([]);
   const userMarkerRef = useRef<maplibregl.Marker | null>(null);
@@ -139,6 +140,9 @@ export function MapView({
     map.on("wheel", markUserRoaming);
     map.on("rotate", () => {
       onMapBearingRef.current?.(map.getBearing());
+    });
+    map.on("zoomend", () => {
+      setZoomBucket(Math.round(map.getZoom()));
     });
     let fallbackApplied = false;
     map.on("error", (ev) => {
@@ -665,7 +669,7 @@ export function MapView({
     };
   }, [mapReady, isNavigating, route?.shelter_id, route?.calculated_at, onResolveStepRoads]);
 
-  // Update Shelter Markers
+  // Update Shelter Markers (with zoom-aware clustering to prevent visual crowding)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -673,7 +677,78 @@ export function MapView({
     shelterMarkersRef.current = [];
     if (!layers.shelters) return;
 
+    const pinned: ShelterSummary[] = [];
+    const clusterable: ShelterSummary[] = [];
     shelters.forEach((sh) => {
+      if (sh.is_recommended || sh.shelter_id === selectedShelterId) pinned.push(sh);
+      else clusterable.push(sh);
+    });
+
+    const cellDeg = zoomBucket >= 14 ? 0 : 0.11 / Math.pow(2, Math.max(zoomBucket - 9, 0));
+    const groups = new Map<string, ShelterSummary[]>();
+    if (cellDeg > 0) {
+      clusterable.forEach((sh) => {
+        const key = `${Math.floor(sh.latitude / cellDeg)}:${Math.floor(sh.longitude / cellDeg)}`;
+        const arr = groups.get(key);
+        if (arr) arr.push(sh);
+        else groups.set(key, [sh]);
+      });
+    } else {
+      clusterable.forEach((sh) => pinned.push(sh));
+    }
+
+    const singles: ShelterSummary[] = [...pinned];
+    const clusters: ShelterSummary[][] = [];
+    groups.forEach((arr) => {
+      if (arr.length === 1) singles.push(arr[0]);
+      else clusters.push(arr);
+    });
+
+    clusters.forEach((group) => {
+      const avgLat = group.reduce((sum, s) => sum + s.latitude, 0) / group.length;
+      const avgLon = group.reduce((sum, s) => sum + s.longitude, 0) / group.length;
+      const el = document.createElement("button");
+      el.type = "button";
+      el.className = "map-marker-wrap";
+      el.setAttribute("aria-label", `${group.length} shelters in this area — click to zoom in`);
+      el.style.background = "transparent";
+      el.style.border = "none";
+      el.style.padding = "0";
+      el.style.cursor = "pointer";
+
+      const dot = document.createElement("span");
+      dot.className = "map-marker-dot map-cluster-badge";
+      dot.textContent = `${group.length}`;
+      el.appendChild(dot);
+
+      el.addEventListener("mouseenter", () => {
+        if (!hoverPopupRef.current) {
+          hoverPopupRef.current = new maplibregl.Popup({
+            closeButton: false,
+            closeOnClick: false,
+            offset: 16,
+            className: "geo-hover-popup",
+          });
+        }
+        hoverPopupRef.current
+          .setLngLat([avgLon, avgLat])
+          .setHTML(
+            `<div class="geo-pop-card"><div class="geo-pop-title">${group.length} Shelters Clustered</div><div class="geo-pop-sub">Click to zoom in and view individual shelters</div></div>`
+          )
+          .addTo(map);
+      });
+      el.addEventListener("mouseleave", () => hoverPopupRef.current?.remove());
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        hoverPopupRef.current?.remove();
+        map.easeTo({ center: [avgLon, avgLat], zoom: Math.min(15, map.getZoom() + 2), duration: 400 });
+      });
+
+      const marker = new maplibregl.Marker({ element: el }).setLngLat([avgLon, avgLat]).addTo(map);
+      shelterMarkersRef.current.push(marker);
+    });
+
+    singles.forEach((sh) => {
       const colorKey = sh.score?.marker_color ?? "grey";
       const bg = sh.is_recommended ? "#1d4ed8" : MARKER_COLORS[colorKey] || "#6b7280";
       const isSel = sh.shelter_id === selectedShelterId;
@@ -741,9 +816,9 @@ export function MapView({
         .addTo(map);
       shelterMarkersRef.current.push(marker);
     });
-  }, [shelters, selectedShelterId, layers.shelters, onSelectShelter]);
+  }, [shelters, selectedShelterId, layers.shelters, onSelectShelter, zoomBucket]);
 
-  // Update Hospital Markers
+  // Update Hospital Markers (with zoom-aware clustering to keep the map calm and readable)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -751,7 +826,69 @@ export function MapView({
     hospitalMarkersRef.current = [];
     if (!layers.hospitals) return;
 
-    hospitals.forEach((h) => {
+    const cellDeg = zoomBucket >= 14 ? 0 : 0.14 / Math.pow(2, Math.max(zoomBucket - 9, 0));
+    const hGroups = new Map<string, HospitalFacility[]>();
+    const hSingles: HospitalFacility[] = [];
+    if (cellDeg > 0) {
+      hospitals.forEach((h) => {
+        const key = `${Math.floor(h.latitude / cellDeg)}:${Math.floor(h.longitude / cellDeg)}`;
+        const arr = hGroups.get(key);
+        if (arr) arr.push(h);
+        else hGroups.set(key, [h]);
+      });
+      hGroups.forEach((arr) => {
+        if (arr.length === 1) hSingles.push(arr[0]);
+      });
+    } else {
+      hospitals.forEach((h) => hSingles.push(h));
+    }
+
+    hGroups.forEach((group) => {
+      if (group.length <= 1) return;
+      const avgLat = group.reduce((sum, h) => sum + h.latitude, 0) / group.length;
+      const avgLon = group.reduce((sum, h) => sum + h.longitude, 0) / group.length;
+      const el = document.createElement("button");
+      el.type = "button";
+      el.className = "map-marker-wrap map-marker-hospital-wrap";
+      el.setAttribute("aria-label", `${group.length} hospitals in this area — click to zoom in`);
+      el.style.background = "transparent";
+      el.style.border = "none";
+      el.style.padding = "0";
+      el.style.cursor = "pointer";
+
+      const dot = document.createElement("span");
+      dot.className = "map-marker-dot map-cluster-hospital";
+      dot.textContent = `H·${group.length}`;
+      el.appendChild(dot);
+
+      el.addEventListener("mouseenter", () => {
+        if (!hoverPopupRef.current) {
+          hoverPopupRef.current = new maplibregl.Popup({
+            closeButton: false,
+            closeOnClick: false,
+            offset: 14,
+            className: "geo-hover-popup",
+          });
+        }
+        hoverPopupRef.current
+          .setLngLat([avgLon, avgLat])
+          .setHTML(
+            `<div class="geo-pop-card"><div class="geo-pop-title" style="color:#b91c1c">${group.length} Hospitals Nearby</div><div class="geo-pop-sub">Click to zoom in for directions</div></div>`
+          )
+          .addTo(map);
+      });
+      el.addEventListener("mouseleave", () => hoverPopupRef.current?.remove());
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        hoverPopupRef.current?.remove();
+        map.easeTo({ center: [avgLon, avgLat], zoom: Math.min(15, map.getZoom() + 2), duration: 400 });
+      });
+
+      const marker = new maplibregl.Marker({ element: el }).setLngLat([avgLon, avgLat]).addTo(map);
+      hospitalMarkersRef.current.push(marker);
+    });
+
+    hSingles.forEach((h) => {
       const el = document.createElement("div");
       el.className = "map-marker-wrap map-marker-hospital-wrap";
       el.style.cursor = "pointer";
@@ -812,7 +949,7 @@ export function MapView({
         .addTo(map);
       hospitalMarkersRef.current.push(marker);
     });
-  }, [hospitals, layers.hospitals, onSelectHospital]);
+  }, [hospitals, layers.hospitals, onSelectHospital, zoomBucket]);
 
   // Update GeoJSON & WMS layers reactively once mapReady === true
   useEffect(() => {

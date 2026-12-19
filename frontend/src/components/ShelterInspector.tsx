@@ -424,11 +424,74 @@ export function ShelterInspector({
           </div>
         )}
 
+        {/* Prominent Pre-Navigation Route Hazard Warning Banner (visible BEFORE user starts navigation) */}
+        {(() => {
+          const matchingRoute = activeRoute && activeRoute.shelter_id === shelter.shelter_id ? activeRoute : null;
+          const activeOpt =
+            matchingRoute?.alternatives?.find((r) => r.route_index === selectedRouteIndex) ||
+            matchingRoute?.selected_route ||
+            null;
+          const hits = activeOpt?.hazard_intersections || [];
+          const effStatus = activeOpt?.route_status || matchingRoute?.route_status;
+          const isBlocked =
+            effStatus === "blocked_by_hazard" ||
+            hits.some((h) => h.kind === "road_closure" && (h.accessibility_status === "closed" || h.accessibility_status === "impassable"));
+          const isCaution = !isBlocked && (effStatus === "caution_hazards_nearby" || hits.length > 0);
+          if (!isBlocked && !isCaution) return null;
+          const hasAlts = (matchingRoute?.alternatives?.length || 0) > 1;
+          return (
+            <div
+              className={`route-hazard-prebanner ${isBlocked ? "is-blocked" : "is-caution"}`}
+              role="alert"
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 700, fontSize: 12 }}>
+                <AlertTriangle size={14} style={{ flexShrink: 0 }} />
+                <span>
+                  {isBlocked
+                    ? "Route Hazard Alert: Blocked road or severe hazard ahead"
+                    : "Route Caution: Reported hazard near this route"}
+                </span>
+              </div>
+              {hits.length > 0 && (
+                <div style={{ fontSize: 11.5, marginTop: 4, lineHeight: 1.4 }}>
+                  {hits.slice(0, 3).map((h, idx) => (
+                    <div key={`${h.kind}-${h.id}-${idx}`}>
+                      • {h.title} ({h.kind === "road_closure" ? h.accessibility_status || "road hazard" : h.severity})
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, marginTop: 5, fontSize: 11 }}>
+                <span>Review road conditions before departing.</span>
+                {hasAlts && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ height: 22, padding: "0 7px", fontSize: 10.5 }}
+                    onClick={() => setOpenRoutes(true)}
+                  >
+                    Compare routes
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })()}
+
         {/* ESSENTIAL ACTIONS: Start Navigation, Call, Pre-Register */}
         <div style={{ marginBottom: 12 }}>
           <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
-            <button className="btn btn-primary" style={{ flex: "1 1 130px", minWidth: 0 }} onClick={() => onStartNavigation(shelter)}>
-              <Navigation size={13} /> {isOffline ? "View Saved Route" : t.startNavigation}
+            <button
+              className={`btn ${activeRoute?.shelter_id === shelter.shelter_id && activeRoute.route_status === "blocked_by_hazard" ? "btn-danger" : "btn-primary"}`}
+              style={{ flex: "1 1 130px", minWidth: 0 }}
+              onClick={() => onStartNavigation(shelter)}
+            >
+              <Navigation size={13} />{" "}
+              {isOffline
+                ? "View Saved Route"
+                : activeRoute?.shelter_id === shelter.shelter_id && activeRoute.route_status === "blocked_by_hazard"
+                  ? `${t.startNavigation} (Hazard Ahead)`
+                  : t.startNavigation}
             </button>
             <a
               className="btn"

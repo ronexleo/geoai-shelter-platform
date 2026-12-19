@@ -587,16 +587,32 @@ export default function App() {
       const ctrl = new AbortController();
       refreshAbortRef.current = ctrl;
       setLoadingData(true);
+      const loadingWatchdog = window.setTimeout(() => {
+        if (seq === reqSeqRef.current) {
+          setLoadingData(false);
+          setInitialLoadDone(true);
+        }
+      }, 10000);
       try {
         const grp = groupOverride ?? familyGroup;
         const dType = disasterOverride ?? disasterScenario;
         const sn = specialOverride ?? specialNeeds;
-        const [recRes, disRes, roadRes, hospRes] = await Promise.all([
+        // Fetch hospitals independently so a slow Overpass response never keeps "Loading nearby facilities…" stuck
+        api
+          .hospitals(lat, lon, ctrl.signal)
+          .then((hRes) => {
+            if (seq === reqSeqRef.current) {
+              setHospitals(hRes.slice(0, 50));
+              hospitalsFetchedRef.current = `${lat.toFixed(3)},${lon.toFixed(3)}`;
+            }
+          })
+          .catch(() => {});
+        const [recRes, disRes, roadRes] = await Promise.all([
           api.recommendations(lat, lon, profile, 60, grp, dType, sn, ctrl.signal),
           api.disasters(lat, lon, ctrl.signal).catch(() => []),
           api.roads(lat, lon, ctrl.signal).catch(() => []),
-          api.hospitals(lat, lon, ctrl.signal).catch(() => []),
         ]);
+        const hospRes = hospitals;
         // Discard stale response if user already searched/moved to a newer location
         if (seq !== reqSeqRef.current) return;
         api.sosListPublicActive().then(setSosAlerts).catch(() => {});
@@ -696,6 +712,7 @@ export default function App() {
           setApiError("We couldn't update emergency information right now. Please try again.");
         }
       } finally {
+        window.clearTimeout(loadingWatchdog);
         if (seq === reqSeqRef.current) {
           setLoadingData(false);
           setInitialLoadDone(true);
@@ -1639,7 +1656,15 @@ export default function App() {
           </form>
           <div className="location-meta" style={{ justifyContent: "space-between", gap: 6 }}>
             <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              {pickLocationMode ? "Click on map to set location…" : loadingData ? "Loading nearby facilities…" : locationLabel}
+              {pickLocationMode
+                ? "Click on map to set location…"
+                : loadingData
+                  ? "Loading nearby facilities…"
+                  : apiError && shelters.length === 0
+                    ? "Nearby facilities unavailable"
+                    : initialLoadDone && shelters.length === 0
+                      ? "No additional facilities found"
+                      : locationLabel}
             </span>
             {!locationLabel.startsWith("Current GPS") && (
               <button
@@ -2500,7 +2525,15 @@ export default function App() {
                   </div>
                 ))}
                 {assistantLoading && (
-                  <div style={{ fontSize: 12, color: "var(--text-muted)", padding: 6 }}>Checking shelter & route data…</div>
+                  <div className="assistant-thinking" role="status" aria-live="polite">
+                    <span className="assistant-thinking-dot" aria-hidden="true" />
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: 12, color: "var(--text)" }}>Preparing guidance…</div>
+                      <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                        Reviewing nearby shelters, active alerts, and route conditions.
+                      </div>
+                    </div>
+                  </div>
                 )}
                 <div ref={chatEndRef} />
               </div>

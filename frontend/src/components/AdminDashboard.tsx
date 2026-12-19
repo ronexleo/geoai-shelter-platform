@@ -106,27 +106,31 @@ export function AdminDashboard({
   const [mapPickerTarget, setMapPickerTarget] = useState<null | "shelter" | "road" | "hazard">(null);
 
   const [revealPii, setRevealPii] = useState(false);
+  const [shelterScope, setShelterScope] = useState<"demo" | "all">("all");
   const [pendingReports, setPendingReports] = useState<any[]>([]);
   const [sosAlerts, setSosAlerts] = useState<SOSAlert[]>([]);
   const [meshMsgs, setMeshMsgs] = useState<any[]>([]);
   const [reunProfiles, setReunProfiles] = useState<any[]>([]);
   const [safeBroadcasts, setSafeBroadcasts] = useState<any[]>([]);
 
-  const reloadAdminData = (piiOverride?: boolean) => {
+  const reloadAdminData = async (piiOverride?: boolean) => {
     const showPii = piiOverride ?? revealPii;
-    api.sources().then(setSources).catch(() => {});
+    const tasks: Promise<any>[] = [api.sources().then(setSources).catch(() => {})];
     if (session) {
-      api.adminShelters(session.token).then(setAdminShelters).catch(() => setAdminShelters(shelters));
-      api.adminReservations(session.token, showPii).then(setReservations).catch(() => {});
-      api.adminPendingReports(session.token).then(setPendingReports).catch(() => {});
-      api.adminSosActive(session.token).then(setSosAlerts).catch(() => {});
-      api.meshQueue().then(setMeshMsgs).catch(() => {});
-      api.reunificationActive(session.token).then(setReunProfiles).catch(() => {});
-      api.safetyBroadcasts(undefined, session.token).then(setSafeBroadcasts).catch(() => {});
+      tasks.push(
+        api.adminShelters(session.token).then(setAdminShelters).catch(() => setAdminShelters(shelters)),
+        api.adminReservations(session.token, showPii).then(setReservations).catch(() => {}),
+        api.adminPendingReports(session.token).then(setPendingReports).catch(() => {}),
+        api.adminSosActive(session.token).then(setSosAlerts).catch(() => {}),
+        api.meshQueue().then(setMeshMsgs).catch(() => {}),
+        api.reunificationActive(session.token).then(setReunProfiles).catch(() => {}),
+        api.safetyBroadcasts(undefined, session.token).then(setSafeBroadcasts).catch(() => {})
+      );
       if (session.user.role === "admin") {
-        api.adminAuditLog(session.token).then(setAudit).catch(() => {});
+        tasks.push(api.adminAuditLog(session.token).then(setAudit).catch(() => {}));
       }
     }
+    await Promise.all(tasks);
   };
 
   async function handleAcknowledgeSos(sosId: number) {
@@ -152,7 +156,8 @@ export function AdminDashboard({
     try {
       const res = await api.demoScenarioLoad(session.token);
       setStatusMsg(res.summary || "18 shelters in the loaded demo scenario (plus simulated hazards & road closures).");
-      reloadAdminData();
+      setShelterScope("demo");
+      await reloadAdminData();
       onDemoScenarioLoaded();
     } catch (err: any) {
       setStatusMsg(`Demo scenario error: ${err.message}`);
@@ -168,7 +173,8 @@ export function AdminDashboard({
     try {
       const res = await api.demoScenarioClear(session.token);
       setStatusMsg(res.summary || "Demo scenario cleared.");
-      reloadAdminData();
+      setShelterScope("all");
+      await reloadAdminData();
       onDataChanged();
     } catch (err: any) {
       setStatusMsg(`Clear error: ${err.message}`);
@@ -581,8 +587,9 @@ export function AdminDashboard({
     setStatusMsg(null);
     try {
       const res = await api.adminSimulateResetAll(session.token);
-      setStatusMsg(res.summary || "Simulation reset complete and demo baselines restored.");
-      reloadAdminData();
+      setStatusMsg(res.summary || "Simulation reset complete and demo scenario cleared.");
+      setShelterScope("all");
+      await reloadAdminData();
       onDataChanged();
     } catch (err: any) {
       setStatusMsg(`Reset error: ${err.message}`);
@@ -1023,27 +1030,63 @@ export function AdminDashboard({
                   </form>
                 )}
 
-                <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 8 }}>
-            <strong>{shelters.filter((s) => s.is_demo).length} shelters in the loaded demo scenario</strong> ·{" "}
-            {shelters.length} total shelter records in database (public map displays only shelters in the active map area and filter selection).
-          </div>
-          <div style={{ overflowX: "auto" }}>
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>ID</th>
-                        <th>Name</th>
-                        <th>Status</th>
-                        <th>Occupancy</th>
-                        <th>Structure</th>
-                        <th>Safety Score</th>
-                        <th>Confidence</th>
-                        <th>Verification</th>
-                        <th>Action</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {adminShelters.map((sh) => (
+                {(() => {
+                  const demoList = adminShelters.filter((s) => s.is_demo);
+                  const nonDemoCount = adminShelters.length - demoList.length;
+                  const displayedShelters = shelterScope === "demo" && demoList.length > 0 ? demoList : adminShelters;
+                  return (
+                    <>
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          flexWrap: "wrap",
+                          gap: 8,
+                          marginBottom: 10,
+                          fontSize: 12,
+                          color: "var(--text-muted)",
+                        }}
+                      >
+                        <div>
+                          <strong>{demoList.length} demo scenario shelter(s)</strong> ·{" "}
+                          {nonDemoCount} OSM / real-world shelter(s) in database ({adminShelters.length} total).
+                        </div>
+                        <div style={{ display: "inline-flex", gap: 4 }}>
+                          <button
+                            type="button"
+                            className={`btn btn-sm ${shelterScope === "demo" && demoList.length > 0 ? "btn-primary" : ""}`}
+                            disabled={demoList.length === 0}
+                            onClick={() => setShelterScope("demo")}
+                          >
+                            Demo Scenario ({demoList.length})
+                          </button>
+                          <button
+                            type="button"
+                            className={`btn btn-sm ${shelterScope === "all" || demoList.length === 0 ? "btn-primary" : ""}`}
+                            onClick={() => setShelterScope("all")}
+                          >
+                            All Database ({adminShelters.length})
+                          </button>
+                        </div>
+                      </div>
+                      <div style={{ overflowX: "auto" }}>
+                        <table className="data-table">
+                          <thead>
+                            <tr>
+                              <th>ID</th>
+                              <th>Name</th>
+                              <th>Status</th>
+                              <th>Occupancy</th>
+                              <th>Structure</th>
+                              <th>Safety Score</th>
+                              <th>Confidence</th>
+                              <th>Verification</th>
+                              <th>Action</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {displayedShelters.map((sh) => (
                         <tr key={sh.shelter_id}>
                           <td className="mono">{sh.shelter_id}</td>
                           <td>{sh.name}</td>
@@ -1084,6 +1127,9 @@ export function AdminDashboard({
                     </tbody>
                   </table>
                 </div>
+                    </>
+                  );
+                })()}
               </div>
             )}
 
