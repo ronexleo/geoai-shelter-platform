@@ -1826,7 +1826,11 @@ export default function App() {
           return (
             <div className="rec-strip" onClick={() => handleSelectShelter(recommended)}>
               <div className="rec-label">
-                <span>★ Top Recommended</span>
+                <span>
+                  {recommended.verification_status === "unverified"
+                    ? "★ Potential Shelter (OSM — Unverified)"
+                    : "★ Top Recommended"}
+                </span>
                 <span className="mono">Safety score {recommended.score?.suitability_score.toFixed(0)}/100</span>
               </div>
               <div className="rec-name">{recommended.name}</div>

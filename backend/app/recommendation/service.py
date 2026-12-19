@@ -158,9 +158,9 @@ async def get_nearby_scored_shelters(
         lat, lon, radius_km, include_demo, limit, pet_friendly, baby_friendly, elderly_friendly,
     )
 
-    # If fewer than 3 shelters exist in PostGIS near this location, discover nearby OSM public buildings
-    # with a tight 2.8s cap so location changes stay snappy even when Overpass is slow.
-    if len(rows) < 3:
+    # If fewer than 5 shelters exist in PostGIS near this location, discover real existing OSM public buildings
+    # (community halls, stadiums, colleges, schools, auditoriums) via fast parallel Photon/Nominatim/Overpass.
+    if len(rows) < 5:
         import asyncio
         from app.core.cache import geo_cache, grid_key
         from app.data_ingestion.osm_overpass import discover_nearby_osm_shelters
@@ -172,7 +172,7 @@ async def get_nearby_scored_shelters(
             try:
                 discovered = await asyncio.wait_for(
                     discover_nearby_osm_shelters(lat, lon, include_demo=False),
-                    timeout=2.8,
+                    timeout=5.5,
                 )
             except Exception:
                 discovered = 0

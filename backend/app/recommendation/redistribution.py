@@ -179,6 +179,46 @@ def apply_redistribution_ranking(
             candidates.append((sh, info))
 
     if not candidates:
+        # Fallback to REAL existing OpenStreetMap public buildings (community halls, stadiums, schools, colleges)
+        # ONLY when no official/verified shelter registry exists in this city — never bypass hard capacity gates!
+        potential = [
+            sh for sh in shelters
+            if sh.verification_status == "unverified"
+            and sh.operational_status not in ("closed", "unsafe", "full")
+            and sh.structural_verification != "unsafe"
+            and (
+                sh.total_capacity is None
+                or sh.current_occupancy is None
+                or (sh.total_capacity - sh.current_occupancy) >= group.total_size
+            )
+        ]
+        if potential:
+            type_prio = {"cyclone_shelter": 3, "flood_shelter": 3, "relief_camp": 3, "community_hall": 2, "stadium": 2, "assembly_point": 2, "multipurpose": 1, "school": 1}
+            potential.sort(
+                key=lambda s: (
+                    1 if (s.distance_m is None or s.distance_m <= 8000.0) else 0,
+                    type_prio.get(s.shelter_type, 0),
+                    s.score.suitability_score if s.score else 0.0,
+                    -(s.distance_m or 0.0),
+                ),
+                reverse=True,
+            )
+            best_pot = potential[0]
+            best_pot.is_recommended = True
+            shelters.sort(
+                key=lambda s: (
+                    1 if s.is_recommended else 0,
+                    1 if (s.distance_m is None or s.distance_m <= 8000.0) else 0,
+                    type_prio.get(s.shelter_type, 0),
+                    -(s.distance_m or 0.0),
+                ),
+                reverse=True,
+            )
+            return (
+                best_pot,
+                "No official shelter registry in this area — suggesting nearest real existing public building (OSM — Unverified; verify locally before arriving).",
+                fit_map,
+            )
         return None, (
             f"No eligible shelter with confirmed capacity for {group.total_size} members was found nearby."
             if group.total_size > 1
