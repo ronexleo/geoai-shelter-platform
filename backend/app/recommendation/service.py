@@ -194,6 +194,25 @@ async def get_nearby_scored_shelters(
                     lat, lon, radius_km, include_demo, limit, pet_friendly, baby_friendly, elderly_friendly,
                 )
 
+    # Always keep the experience useful when a city has no shelter records in the selected radius.
+    # Use only existing demonstration records already stored in the database; never invent a location.
+    # The UI and shelter inspector clearly identify these records as DEMO / demonstration data.
+    if not rows:
+        rows = await db.fetch(
+            """
+            SELECT *,
+                   ST_Distance(geom, ST_SetSRID(ST_MakePoint($2, $1), 4326)::geography) AS distance_m
+            FROM shelters
+            WHERE is_demo = TRUE
+              AND ($6::bool IS NULL OR NOT $6::bool OR pet_friendly = TRUE)
+              AND ($7::bool IS NULL OR NOT $7::bool OR baby_friendly = TRUE)
+              AND ($8::bool IS NULL OR NOT $8::bool OR elderly_friendly = TRUE)
+            ORDER BY distance_m ASC
+            LIMIT $5
+            """,
+            lat, lon, radius_km, True, limit, pet_friendly, baby_friendly, elderly_friendly,
+        )
+
     import asyncio as _aio
     cfg = load_scoring_config(get_settings().scoring_config_path)
     shelter_ids = [int(r["shelter_id"]) for r in rows]

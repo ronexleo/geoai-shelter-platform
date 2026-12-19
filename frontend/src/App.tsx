@@ -204,25 +204,12 @@ export default function App() {
   const [loadingData, setLoadingData] = useState(false);
   const [detectingGps, setDetectingGps] = useState(false);
   const routeCacheRef = useRef<Map<string, RouteResponse>>(new Map());
-  // Loading screen appears ONLY on the very first visit — never on page refresh or city search
-  const [initialLoadDone, setInitialLoadDone] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem("geoai_first_load_done_v1") === "1";
-    } catch {
-      return false;
-    }
-  });
+  // Show the GIS radar discovery loading screen until initial nearby facilities finish loading
+  const [initialLoadDone, setInitialLoadDone] = useState<boolean>(false);
 
   useEffect(() => {
-    if (initialLoadDone) {
-      try {
-        localStorage.setItem("geoai_first_load_done_v1", "1");
-      } catch {
-        // ignore
-      }
-      return;
-    }
-    const timer = window.setTimeout(() => setInitialLoadDone(true), 12000);
+    if (initialLoadDone) return;
+    const timer = window.setTimeout(() => setInitialLoadDone(true), 8000);
     return () => window.clearTimeout(timer);
   }, [initialLoadDone]);
 
@@ -636,8 +623,11 @@ export default function App() {
           .disasters(lat, lon, ctrl.signal)
           .then((dRes) => {
             if (seq === reqSeqRef.current) {
-              latestDisasters = dRes;
-              setDisasters(dRes);
+              const finalDis = dRes.length > 0 ? dRes : isNearBhubaneswarDemo(lat, lon) ? BOOTSTRAP_DISASTERS : dRes;
+              latestDisasters = finalDis;
+              setDisasters(finalDis);
+              const existing = locCacheRef.current.get(cacheKey);
+              if (existing) existing.disasters = finalDis;
             }
           })
           .catch(() => {});
@@ -645,8 +635,11 @@ export default function App() {
           .roads(lat, lon, ctrl.signal)
           .then((rRes) => {
             if (seq === reqSeqRef.current) {
-              latestRoads = rRes;
-              setRoads(rRes);
+              const finalRoads = rRes.length > 0 ? rRes : isNearBhubaneswarDemo(lat, lon) ? BOOTSTRAP_ROADS : rRes;
+              latestRoads = finalRoads;
+              setRoads(finalRoads);
+              const existing = locCacheRef.current.get(cacheKey);
+              if (existing) existing.roads = finalRoads;
             }
           })
           .catch(() => {});
@@ -2142,7 +2135,7 @@ export default function App() {
               )}
               {!loadingData && shelters.length === 0 && !apiError && (
                 <div style={{ padding: 12, color: "var(--text-muted)" }}>
-                  No verified shelters were found nearby yet. Try another area or refresh.
+                  No shelter records were found in this area yet. Existing demonstration shelters will appear when available.
                 </div>
               )}
               {compareMode && (
