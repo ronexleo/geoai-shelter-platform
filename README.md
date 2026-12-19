@@ -17,7 +17,7 @@ GeoAI Shelter is a map-first disaster-response platform that helps people find n
 Disaster/
 ├── backend/
 │   ├── app/
-│   │   ├── ai/               # Server-side Gemini (google-genai) + deterministic fallback
+│   │   ├── ai/               # Server-side assistant + deterministic fallback
 │   │   ├── api/              # Public REST, Auth (JWT/Firebase), RBAC Admin routes
 │   │   ├── core/             # Settings, JWT/RBAC security, immutable audit logging
 │   │   ├── data_ingestion/   # NDMA SACHET CAP, IMD, GDACS, USGS, Open-Meteo/GloFAS, OSM
@@ -128,11 +128,3 @@ The seed script can create local development accounts for testing. Credentials a
 
 ---
 
-## Optional AI assistant configuration
-
-The backend works out-of-the-box with a deterministic, database-grounded fallback. To enable **Gemini (`gemini-4-hydrogen`)** for natural-language risk narratives and the emergency assistant:
-1. Create an API key in [Google AI Studio](https://aistudio.google.com/).
-2. Add `GEMINI_API_KEY=your_key_here` to `backend/.env` (never expose it in `frontend/`).
-3. Restart the backend server.
-
-See [docs/GOOGLE_CLOUD_DEPLOYMENT.md](docs/GOOGLE_CLOUD_DEPLOYMENT.md) for Google AI Pro credit instructions and Cloud Run / Cloud SQL deployment.
