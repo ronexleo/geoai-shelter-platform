@@ -1,0 +1,24 @@
+{
+  "weights_version": "dssi-v1.0-initial",
+  "note": "Initial configurable weights for prototyping. Not an operationally validated safety standard.",
+  "weights": {
+    "disaster_exposure": 0.30,
+    "structural_safety": 0.20,
+    "route_accessibility": 0.20,
+    "occupancy_capacity": 0.15,
+    "medical_facilities": 0.10,
+    "essential_supplies": 0.05
+  },
+  "thresholds": {
+    "occupancy_caution_ratio": 0.80,
+    "occupancy_full_ratio": 1.00,
+    "occupancy_stale_hours": 6.0,
+    "facilities_stale_hours": 24.0,
+    "inspection_stale_days": 365,
+    "hazard_feed_stale_minutes": 90,
+    "low_confidence_threshold": 50.0,
+    "low_elevation_warning_m": 12.0,
+    "flood_discharge_caution_ratio": 1.5,
+    "flood_discharge_high_ratio": 2.5
+  }
+}

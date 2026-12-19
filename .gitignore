@@ -1,0 +1,32 @@
+# Environment & secrets
+.env
+backend/.env
+*.pem
+*.key
+*service-account*.json
+
+# Python
+backend/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Local uploads & scratch
+backend/storage/
+.DS_Store
+Thumbs.db
+
+# Presentation exports and generated visuals (kept outside the source repository)
+output/
+*.pdf
+*.ppt
+*.pptx
+*.png
+~$*
+
+# Local deployment metadata
+.vercel/
