@@ -168,20 +168,8 @@ async def recommendations(
     baby_friendly: bool | None = Query(None),
     elderly_friendly: bool | None = Query(None),
 ):
-    # Auto-refresh stale external hazard feeds once on load (max once per 10 min) so serverless deployments stay fresh automatically
-    feed_ok, feed_age = await get_feed_freshness()
-    if (feed_age is None or feed_age > 60) and geo_cache.get("auto_hazard_refresh") is None:
-        import asyncio as _asyncio
-        from app.data_ingestion.manager import run_all_connectors
-
-        geo_cache.set("auto_hazard_refresh", True, ttl_seconds=600.0)
-        try:
-            await _asyncio.wait_for(run_all_connectors(include_overpass=False), timeout=5.5)
-            geo_cache.invalidate_prefix("disasters:")
-            feed_ok, feed_age = await get_feed_freshness()
-        except Exception:
-            pass
-
+    # Never block /api/recommendations on slow external feed ingestion; feeds are served directly from PostGIS
+    # and refreshed via Admin or /api/admin/ingestion/run.
     shelters = await get_nearby_scored_shelters(
         lat, lon,
         radius_km=radius_km, limit=25, include_demo=include_demo,
@@ -219,30 +207,45 @@ async def recommendations(
             dest_lon=recommended.longitude,
             profile=profile,
         )
-        # Critical safety rule: if route to top shelter is confirmed blocked, try next group-fitting eligible shelter
+        # Critical safety rule: if route to top shelter is confirmed blocked, check up to 2 alternatives IN PARALLEL
         if route.route_status == "blocked_by_hazard":
+            import asyncio as _asyncio
             eligible_others = [
                 s for s in shelters
                 if s.shelter_id != recommended.shelter_id
                 and (s.group_fit or {}).get("fits_group")
             ]
             eligible_others.sort(key=lambda s: (s.group_fit or {}).get("redistribution_score", 0.0), reverse=True)
-            for alt in eligible_others[:3]:
-                alt_route = await calculate_shelter_route(
-                    shelter_id=alt.shelter_id,
-                    shelter_name=alt.name,
-                    origin_lat=lat,
-                    origin_lon=lon,
-                    dest_lat=alt.latitude,
-                    dest_lon=alt.longitude,
-                    profile=profile,
-                )
-                if alt_route.route_status != "blocked_by_hazard":
-                    recommended.is_recommended = False
-                    alt.is_recommended = True
-                    recommended = alt
-                    route = alt_route
-                    break
+            top_alts = eligible_others[:2]
+            if top_alts:
+                try:
+                    alt_routes = await _asyncio.wait_for(
+                        _asyncio.gather(
+                            *(
+                                calculate_shelter_route(
+                                    shelter_id=alt.shelter_id,
+                                    shelter_name=alt.name,
+                                    origin_lat=lat,
+                                    origin_lon=lon,
+                                    dest_lat=alt.latitude,
+                                    dest_lon=alt.longitude,
+                                    profile=profile,
+                                )
+                                for alt in top_alts
+                            ),
+                            return_exceptions=True,
+                        ),
+                        timeout=3.5,
+                    )
+                    for alt, alt_route in zip(top_alts, alt_routes):
+                        if isinstance(alt_route, RouteResponse) and alt_route.route_status != "blocked_by_hazard":
+                            recommended.is_recommended = False
+                            alt.is_recommended = True
+                            recommended = alt
+                            route = alt_route
+                            break
+                except Exception:
+                    pass
 
     feed_ok, feed_age = await get_feed_freshness()
     return {
@@ -330,6 +333,10 @@ async def road_conditions(
     lon: float | None = Query(None, ge=-180, le=180),
     radius_km: float = Query(100.0, gt=1.0, le=1000.0),
 ):
+    ck = grid_key("roads", lat, lon, str(int(radius_km)))
+    cached = geo_cache.get(ck)
+    if cached is not None:
+        return cached
     if lat is not None and lon is not None:
         rows = await db.fetch(
             """
@@ -361,6 +368,7 @@ async def road_conditions(
         d = dict(r)
         d["geometry"] = json.loads(d.pop("geometry_json"))
         out.append(d)
+    geo_cache.set(ck, out, ttl_seconds=60.0)
     return out
 
 
@@ -386,7 +394,7 @@ async def hospitals_nearby(
         """,
         lat, lon, radius_km,
     )
-    if len(rows) < 20:
+    if len(rows) < 8:
         import asyncio as _asyncio
         from app.data_ingestion.osm_overpass import discover_nearby_osm_hospitals
 
@@ -395,7 +403,7 @@ async def hospitals_nearby(
             geo_cache.set(hdisc_key, True, ttl_seconds=900.0)
             discovered_h = 0
             try:
-                discovered_h = await _asyncio.wait_for(discover_nearby_osm_hospitals(lat, lon), timeout=8.0)
+                discovered_h = await _asyncio.wait_for(discover_nearby_osm_hospitals(lat, lon), timeout=3.0)
             except Exception:
                 discovered_h = 0
             if discovered_h > 0:

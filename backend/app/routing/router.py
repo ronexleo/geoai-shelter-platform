@@ -277,10 +277,8 @@ async def _compute_closure_detours(
     plat, plon = -dlon / norm, dlat / norm
 
     waypoints = [
-        (clat + plat * 0.0055, clon + plon * 0.0055),
-        (clat - plat * 0.0055, clon - plon * 0.0055),
-        (clat + plat * 0.0095, clon + plon * 0.0095),
-        (clat - plat * 0.0095, clon - plon * 0.0095),
+        (clat + plat * 0.0065, clon + plon * 0.0065),
+        (clat - plat * 0.0065, clon - plon * 0.0065),
     ]
 
     async def _fetch_detour(client: httpx.AsyncClient, wlat: float, wlon: float) -> dict[str, Any] | None:
@@ -298,18 +296,18 @@ async def _compute_closure_detours(
 
     detours: list[RouteCandidate] = []
     try:
-        async with httpx.AsyncClient(headers={"User-Agent": user_agent}, timeout=4.0) as client:
+        async with httpx.AsyncClient(headers={"User-Agent": user_agent}, timeout=2.2) as client:
             raws = await asyncio.wait_for(
                 asyncio.gather(*(_fetch_detour(client, wl, wn) for wl, wn in waypoints)),
-                timeout=4.5,
+                timeout=2.5,
             )
-        next_idx = start_idx
-        for rt in raws:
-            if not rt:
-                continue
-            cand = await _parse_osrm_route(rt, next_idx, shelter_name)
-            next_idx += 1
-            detours.append(cand)
+        valid_raws = [rt for rt in raws if rt]
+        if valid_raws:
+            detours = list(
+                await asyncio.gather(
+                    *(_parse_osrm_route(rt, start_idx + i, shelter_name) for i, rt in enumerate(valid_raws))
+                )
+            )
     except Exception:
         pass
     return detours
@@ -375,9 +373,9 @@ async def calculate_shelter_route(
             calculated_at=datetime.now(timezone.utc),
         )
 
-    candidates: list[RouteCandidate] = []
-    for idx, rt in enumerate(raw_routes):
-        candidates.append(await _parse_osrm_route(rt, idx, shelter_name))
+    candidates: list[RouteCandidate] = list(
+        await asyncio.gather(*(_parse_osrm_route(rt, idx, shelter_name) for idx, rt in enumerate(raw_routes)))
+    )
 
     # Prefer clear > caution > blocked, breaking ties by SHORTEST distance then shortest duration
     rank = {"unverified_clear_of_known_hazards": 0, "caution_hazards_nearby": 1, "blocked_by_hazard": 2, "unavailable": 3}
@@ -409,10 +407,8 @@ async def calculate_shelter_route(
     if best.route_status == "unverified_clear_of_known_hazards":
         best.status_label = "Shortest accessible route (unverified road conditions — no known closures)"
 
-    # Enrich any missing step road names on the selected route via fast cached OSM reverse lookup
-    await _enrich_unnamed_steps(best.steps, shelter_name, s.http_user_agent)
-
     # Strip internal marker key from all candidate steps before serialization
+    # (MapView already resolves any unnamed steps directly from rendered vector tiles in 0ms)
     for cand in candidates:
         for st in cand.steps:
             st.pop("_has_real_name", None)

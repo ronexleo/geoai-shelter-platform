@@ -571,6 +571,21 @@ export default function App() {
   const refreshAbortRef = useRef<AbortController | null>(null);
   const wsRefreshTimerRef = useRef<number | null>(null);
   const demoJustLoadedRef = useRef(false);
+  const locCacheRef = useRef<
+    Map<
+      string,
+      {
+        ts: number;
+        shelters: ShelterSummary[];
+        recommended: ShelterSummary | null;
+        route: RouteResponse | null;
+        disasters: DisasterEvent[];
+        roads: RoadCondition[];
+        redistributionNote: string | null;
+        disasterNeeds: any;
+      }
+    >
+  >(new Map());
 
   const refreshData = useCallback(
     async (
@@ -586,6 +601,25 @@ export default function App() {
       refreshAbortRef.current?.abort();
       const ctrl = new AbortController();
       refreshAbortRef.current = ctrl;
+      const grp = groupOverride ?? familyGroup;
+      const dType = disasterOverride ?? disasterScenario;
+      const sn = specialOverride ?? specialNeeds;
+      const cacheKey = `${lat.toFixed(2)}:${lon.toFixed(2)}:${profile}:${dType}:${grp.adults}:${grp.children}:${grp.elderly}:${grp.disabilities}:${grp.needs_medical}:${sn.pet_friendly}:${sn.baby_friendly}:${sn.elderly_friendly}`;
+      const hit = locCacheRef.current.get(cacheKey);
+      if (hit && Date.now() - hit.ts < 120_000) {
+        // Instant 0ms paint from in-memory location cache while refreshing silently in background
+        setShelters(hit.shelters);
+        setRecommended(hit.recommended);
+        setRedistributionNote(hit.redistributionNote);
+        setDisasterNeeds(hit.disasterNeeds);
+        setDisasters(hit.disasters);
+        setRoads(hit.roads);
+        if (!preserveSelection && hit.route) {
+          setActiveRoute(hit.route);
+          setSelectedRouteIndex(hit.route.selected_route?.route_index ?? null);
+        }
+        setInitialLoadDone(true);
+      }
       setLoadingData(true);
       const loadingWatchdog = window.setTimeout(() => {
         if (seq === reqSeqRef.current) {
@@ -594,10 +628,28 @@ export default function App() {
         }
       }, 10000);
       try {
-        const grp = groupOverride ?? familyGroup;
-        const dType = disasterOverride ?? disasterScenario;
-        const sn = specialOverride ?? specialNeeds;
-        // Fetch hospitals independently so a slow Overpass response never keeps "Loading nearby facilities…" stuck
+        // Fire map alerts, road closures, and hospitals INDEPENDENTLY so they render immediately (<300ms)
+        // without waiting for shelter scoring + OSRM routing!
+        let latestDisasters = disasters;
+        let latestRoads = roads;
+        api
+          .disasters(lat, lon, ctrl.signal)
+          .then((dRes) => {
+            if (seq === reqSeqRef.current) {
+              latestDisasters = dRes;
+              setDisasters(dRes);
+            }
+          })
+          .catch(() => {});
+        api
+          .roads(lat, lon, ctrl.signal)
+          .then((rRes) => {
+            if (seq === reqSeqRef.current) {
+              latestRoads = rRes;
+              setRoads(rRes);
+            }
+          })
+          .catch(() => {});
         api
           .hospitals(lat, lon, ctrl.signal)
           .then((hRes) => {
@@ -607,11 +659,9 @@ export default function App() {
             }
           })
           .catch(() => {});
-        const [recRes, disRes, roadRes] = await Promise.all([
-          api.recommendations(lat, lon, profile, 60, grp, dType, sn, ctrl.signal),
-          api.disasters(lat, lon, ctrl.signal).catch(() => []),
-          api.roads(lat, lon, ctrl.signal).catch(() => []),
-        ]);
+        const recRes = await api.recommendations(lat, lon, profile, 60, grp, dType, sn, ctrl.signal);
+        const disRes = latestDisasters;
+        const roadRes = latestRoads;
         const hospRes = hospitals;
         // Discard stale response if user already searched/moved to a newer location
         if (seq !== reqSeqRef.current) return;
@@ -657,11 +707,17 @@ export default function App() {
             setSelectedShelterId(recRes.recommended_shelter.shelter_id);
           }
         }
-        setDisasters(disRes);
-        setRoads(roadRes);
-        setHospitals(hospList);
-        hospitalsFetchedRef.current = `${lat.toFixed(3)},${lon.toFixed(3)}`;
         setLastUpdatedAt(nowIso);
+        locCacheRef.current.set(cacheKey, {
+          ts: Date.now(),
+          shelters: uniqueShelters,
+          recommended: recRes.recommended_shelter,
+          route: recRes.recommended_route,
+          disasters: disRes,
+          roads: roadRes,
+          redistributionNote: recRes.redistribution_note || null,
+          disasterNeeds: recRes.disaster_needs || null,
+        });
         if (!recRes.data_freshness.hazard_feeds_available) {
           setFeedStaleWarning("Hazard updates are unavailable right now.");
         } else if (recRes.data_freshness.latest_feed_age_minutes != null && recRes.data_freshness.latest_feed_age_minutes > 90) {

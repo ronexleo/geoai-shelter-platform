@@ -158,10 +158,9 @@ async def get_nearby_scored_shelters(
         lat, lon, radius_km, include_demo, limit, pet_friendly, baby_friendly, elderly_friendly,
     )
 
-    # If fewer than 8 shelters exist in PostGIS near this location, dynamically discover REAL nearby
-    # OpenStreetMap public buildings (community halls, stadiums, colleges, schools, assembly points)
-    # as potential disaster shelters (rate-limited per 2km grid cell so repeated queries hit cache fast).
-    if len(rows) < 8:
+    # If fewer than 3 shelters exist in PostGIS near this location, discover nearby OSM public buildings
+    # with a tight 2.8s cap so location changes stay snappy even when Overpass is slow.
+    if len(rows) < 3:
         import asyncio
         from app.core.cache import geo_cache, grid_key
         from app.data_ingestion.osm_overpass import discover_nearby_osm_shelters
@@ -173,7 +172,7 @@ async def get_nearby_scored_shelters(
             try:
                 discovered = await asyncio.wait_for(
                     discover_nearby_osm_shelters(lat, lon, include_demo=False),
-                    timeout=8.0,
+                    timeout=2.8,
                 )
             except Exception:
                 discovered = 0
@@ -195,19 +194,21 @@ async def get_nearby_scored_shelters(
                     lat, lon, radius_km, include_demo, limit, pet_friendly, baby_friendly, elderly_friendly,
                 )
 
-    incoming_rows = await db.fetch(
-        """
-        SELECT shelter_id, COALESCE(SUM(party_size), 0)::int AS people_1h
-        FROM shelter_reservations
-        WHERE status = 'coming' AND created_at > now() - interval '1 hour'
-        GROUP BY shelter_id
-        """
-    )
-    incoming_map = {r["shelter_id"]: int(r["people_1h"]) for r in incoming_rows}
-
+    import asyncio as _aio
     cfg = load_scoring_config(get_settings().scoring_config_path)
     shelter_ids = [int(r["shelter_id"]) for r in rows]
-    batch_ctx = await get_shelters_hazard_context_batch(shelter_ids)
+    incoming_rows, batch_ctx = await _aio.gather(
+        db.fetch(
+            """
+            SELECT shelter_id, COALESCE(SUM(party_size), 0)::int AS people_1h
+            FROM shelter_reservations
+            WHERE status = 'coming' AND created_at > now() - interval '1 hour'
+            GROUP BY shelter_id
+            """
+        ),
+        get_shelters_hazard_context_batch(shelter_ids),
+    )
+    incoming_map = {r["shelter_id"]: int(r["people_1h"]) for r in incoming_rows}
 
     scored: list[ShelterSummary] = []
     for r in rows:
