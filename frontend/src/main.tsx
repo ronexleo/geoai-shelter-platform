@@ -13,7 +13,7 @@ window.addEventListener("vite:preloadError", () => {
   }
 });
 
-// Cleanly refresh once when a newly deployed Service Worker takes control
+// Cleanly refresh once when a newly deployed Service Worker takes control, and check for updates on app open/focus
 if ("serviceWorker" in navigator) {
   let swRefreshing = false;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
@@ -26,6 +26,13 @@ if ("serviceWorker" in navigator) {
       window.location.reload();
     }
   });
+  const checkSwUpdate = () => {
+    navigator.serviceWorker.getRegistrations().then((regs) => {
+      regs.forEach((r) => r.update().catch(() => {}));
+    }).catch(() => {});
+  };
+  window.addEventListener("load", checkSwUpdate);
+  window.addEventListener("focus", checkSwUpdate);
 }
 
 class AppErrorBoundary extends React.Component<

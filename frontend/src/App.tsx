@@ -1558,14 +1558,6 @@ export default function App() {
               Nearby
             </button>
           )}
-          <button
-            className="btn btn-sm"
-            style={{ height: 24, padding: "0 6px", fontSize: 11 }}
-            onClick={() => setShowReunification(true)}
-            title="Manage Members & Family Check-In"
-          >
-            <Users size={11} /> Members ({familyGroup.adults + familyGroup.children + familyGroup.elderly + familyGroup.disabilities})
-          </button>
           <AccessibilityToggle highContrast={highContrast} onToggle={() => setHighContrast((v) => !v)} />
           <button
             className="btn btn-sm"

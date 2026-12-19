@@ -187,7 +187,7 @@ export function MapView({
         layout: { visibility: "none" },
       });
 
-      // 2. Disaster Risk Polygons & Points
+      // 2. Disaster Risk Polygons & Points (soft organic overlays with interactive hover explanation popups)
       map.addSource("disasters-src", { type: "geojson", data: EMPTY_FC as any });
       map.addLayer({
         id: "disasters-fill",
@@ -203,7 +203,7 @@ export function MapView({
             "moderate", "#d97706",
             "#2563eb",
           ],
-          "fill-opacity": 0.12,
+          "fill-opacity": 0.14,
         },
       });
       map.addLayer({
@@ -211,6 +211,7 @@ export function MapView({
         type: "line",
         source: "disasters-src",
         filter: ["in", ["geometry-type"], ["literal", ["Polygon", "MultiPolygon"]]],
+        layout: { "line-cap": "round", "line-join": "round" },
         paint: {
           "line-color": [
             "match",
@@ -220,7 +221,35 @@ export function MapView({
             "#b45309",
           ],
           "line-width": 1.8,
+          "line-dasharray": [4, 2],
         },
+      });
+      map.on("mouseenter", "disasters-fill", (e) => {
+        if (pickModeRef.current) return;
+        const props = (e.features?.[0]?.properties || {}) as Record<string, any>;
+        const title = String(props.title || "Active Hazard Zone").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        const sev = String(props.severity || "moderate");
+        const dtype = String(props.disaster_type || "hazard").replace(/_/g, " ");
+        if (!hoverPopupRef.current) {
+          hoverPopupRef.current = new maplibregl.Popup({
+            closeButton: false,
+            closeOnClick: false,
+            offset: 12,
+            className: "geo-hover-popup",
+          });
+        }
+        hoverPopupRef.current
+          .setLngLat(e.lngLat)
+          .setHTML(
+            `<div class="geo-pop-card"><div class="geo-pop-title" style="color:#b91c1c">${title}</div><div class="geo-pop-sub">${dtype} · ${sev} severity zone</div></div>`
+          )
+          .addTo(map);
+      });
+      map.on("mousemove", "disasters-fill", (e) => {
+        if (hoverPopupRef.current) hoverPopupRef.current.setLngLat(e.lngLat);
+      });
+      map.on("mouseleave", "disasters-fill", () => {
+        hoverPopupRef.current?.remove();
       });
       map.addLayer({
         id: "disasters-point",

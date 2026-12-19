@@ -949,16 +949,16 @@ async def load_demo_disaster_scenario(
     ts = int(datetime.now(timezone.utc).timestamp())
     hazards = [
         ("flood", "extreme", "[SIMULATED] Kuakhai–Daya River Extreme Flash Flood Zone", "Southeast Bhubaneswar / Old Town / Sundarpada",
-         json.dumps({"type": "Polygon", "coordinates": [[[85.815, 20.215], [85.875, 20.215], [85.875, 20.252], [85.815, 20.252], [85.815, 20.215]]]}),
+         json.dumps({"type": "Polygon", "coordinates": [[[85.818, 20.222], [85.830, 20.214], [85.847, 20.213], [85.864, 20.219], [85.875, 20.231], [85.872, 20.244], [85.859, 20.252], [85.842, 20.251], [85.826, 20.246], [85.816, 20.235], [85.818, 20.222]]]}),
          f"demo-scn-ev-{ts}-0"),
         ("cyclone", "severe", "[SIMULATED] Severe Cyclonic Storm Landfall Corridor (115 km/h)", "Bhubaneswar–Puri Coastal Belt",
-         json.dumps({"type": "Polygon", "coordinates": [[[85.79, 20.20], [85.89, 20.20], [85.89, 20.31], [85.79, 20.31], [85.79, 20.20]]]}),
+         json.dumps({"type": "Polygon", "coordinates": [[[85.798, 20.218], [85.818, 20.203], [85.848, 20.199], [85.876, 20.212], [85.891, 20.242], [85.887, 20.278], [85.869, 20.304], [85.838, 20.312], [85.808, 20.299], [85.792, 20.268], [85.791, 20.240], [85.798, 20.218]]]}),
          f"demo-scn-ev-{ts}-1"),
         ("flood", "severe", "[SIMULATED] Laxmisagar–Rasulgarh Urban Waterlogging Belt", "Central-East Bhubaneswar",
-         json.dumps({"type": "Polygon", "coordinates": [[[85.845, 20.262], [85.872, 20.262], [85.872, 20.298], [85.845, 20.298], [85.845, 20.262]]]}),
+         json.dumps({"type": "Polygon", "coordinates": [[[85.847, 20.267], [85.858, 20.261], [85.870, 20.268], [85.873, 20.282], [85.866, 20.295], [85.854, 20.298], [85.845, 20.289], [85.843, 20.276], [85.847, 20.267]]]}),
          f"demo-scn-ev-{ts}-2"),
         ("landslide", "moderate", "[SIMULATED] Chandaka–Khandagiri Hill Slope Instability", "West Bhubaneswar Foothills",
-         json.dumps({"type": "Polygon", "coordinates": [[[85.745, 20.275], [85.775, 20.275], [85.775, 20.305], [85.745, 20.305], [85.745, 20.275]]]}),
+         json.dumps({"type": "Polygon", "coordinates": [[[85.748, 20.282], [85.758, 20.274], [85.771, 20.278], [85.776, 20.291], [85.768, 20.303], [85.754, 20.305], [85.745, 20.294], [85.748, 20.282]]]}),
          f"demo-scn-ev-{ts}-3"),
     ]
     road_blocks = [
